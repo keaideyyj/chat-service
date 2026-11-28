@@ -1,8 +1,11 @@
 import ast
+import logging
 import operator
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 from typing import Any
+
+logger = logging.getLogger("chat-service.tools")
 
 # ── 工具实现 ────────────────────────────────────────────────
 
@@ -56,16 +59,16 @@ _KB = [
 MIN_SCORE = 0.60  # 正例最低 0.687（年假），负例最高 0.508（股票代码），取中点让两侧容错均衡
 
 
-def search_kb(query: str, top_k: int = 2) -> str:
-    from .rag import search
+def search_kb(query: str) -> str:
+    from .retrieval import search_mixed
 
-    hits = search(query, top_k=top_k)
-    relevant = [h for h in hits if h["score"] >= MIN_SCORE]
-    if not relevant:
+    hits, reason = search_mixed(query)
+    logger.info("search_kb query=%r why=%s hits=%d", query, reason, len(hits))
+    if not hits:
         return "知识库中没有找到相关内容。"
     return "\n".join(
-        f"[{h['doc']} / {h['title']}] {h['text']}\n（相关度 {h['score']:.3f}）"
-        for h in relevant
+        f"[{h['doc']} / {h['title']}] {h['text']}\n（相关度 {h['vec']:.3f}）"
+        for h in hits
     )
 
 TOOLS: dict[str, dict[str, Any]] = {
@@ -120,7 +123,6 @@ TOOLS: dict[str, dict[str, Any]] = {
                     "type": "object",
                     "properties": {
                         "query": {"type": "string", "description": "检索关键词，例如 年假 或 报销"},
-                        "top_k": {"type": "integer", "description": "返回条数，默认 2"},
                     },
                     "required": ["query"],
                 },
@@ -134,13 +136,37 @@ def tool_specs() -> list[dict]:
     return [item["spec"] for item in TOOLS.values()]
 
 
+_REASON_HINTS = {
+    ZeroDivisionError: "输入会导致除以零",
+    ValueError: "参数不合法",
+    TypeError: "参数类型不对",
+    KeyError: "缺少必要参数",
+}
+
+
+def _error_hint(exc: BaseException) -> str:
+    """把异常翻译成模型能用、但不暴露实现细节的粗粒度原因。"""
+    for error_type, hint in _REASON_HINTS.items():
+        if isinstance(exc, error_type):
+            return hint
+    return "内部错误"
+
+
 def run_tool(name: str, arguments: dict) -> str:
     item = TOOLS.get(name)
     if item is None:
-        return f"错误：没有名为 {name} 的工具。"
+        logger.warning("tool_unknown name=%s", name)
+        return (
+            "[TOOL_ERROR] 没有名为该名称的工具。"
+            "请改用手头已有的工具，或直接基于已知信息回答用户，不要向用户复述技术细节。"
+        )
     # 宽捕获是设计而非疏忽：工具由模型（外部输入）触发，
     # 任何异常都必须转成文本回灌给模型，否则一个参数错误就能让整个请求 500。
     try:
         return item["func"](**arguments)
     except Exception as exc:  # noqa: BLE001
-        return f"工具执行失败（内部错误：{type(exc).__name__}）。请用自然语言向用户说明情况，不要复述这段技术细节。"
+        logger.exception("tool_failed name=%s", name)
+        return (
+            f"[TOOL_ERROR] 工具执行失败（{_error_hint(exc)}）。"
+            "请用自然语言向用户说明情况，不要复述技术细节。"
+        )

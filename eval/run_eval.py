@@ -98,7 +98,8 @@ def run_round(cases: list[dict]) -> list[dict]:
     rows = []
     for case in cases:
         started = time.perf_counter()
-        result = run_agent([m.model_dump() for m in _build_messages(ChatRequest(message=case["input"]))])
+        request = ChatRequest(message=case["input"], history=case.get("history", []))
+        result = run_agent([m.model_dump() for m in _build_messages(request)])
         wall_ms = int((time.perf_counter() - started) * 1000)
 
         manual = case.get("judge") == "manual"

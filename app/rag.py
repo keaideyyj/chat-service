@@ -92,4 +92,7 @@ def search(query: str, top_k: int = 2) -> list[dict]:
 
     scores = vectors @ query_vector
     order = np.argsort(-scores)[:top_k]
-    return [{**chunks[int(i)], "score": float(scores[int(i)])} for i in order]
+    return [
+        {**chunks[int(i)], "idx": int(i), "score": float(scores[int(i)])}
+        for i in order
+    ]

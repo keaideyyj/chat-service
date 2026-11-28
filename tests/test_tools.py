@@ -57,17 +57,8 @@ def test_search_kb_hit():
     assert "年假" in tools.search_kb("年假有几天")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason='短关键词查询得分偏低："年假" 实测 0.595 < 阈值 0.60，W4 混合召回后应转为正常断言',
-)
-def test_search_kb_short_query_is_currently_missed():
-    """已知弱点，不是测试写错：用户真的会只搜两个字。
-
-    strict=True 的作用：等 W4 做出混合召回（BM25 对短关键词极强）、这条真能命中时，
-    它会变成 XPASS 并让测试套件失败，逼你回来改成正常断言 ——
-    而不是永远躺在这里，假装「查不到」是预期行为。
-    """
+def test_search_kb_short_query_hits():
+    """短关键词靠 BM25 兜底命中（原 xfail 已转正，见 W4 混合召回）。"""
     assert "年假" in tools.search_kb("年假")
 
 
@@ -81,8 +72,10 @@ def test_run_tool_passes_arguments():
     assert tools.run_tool("calculate", {"expression": "6*7"}) == "42"
 
 
-def test_run_tool_unknown_name_returns_text():
-    assert "没有名为" in tools.run_tool("no_such_tool", {})
+def test_run_tool_unknown_name_returns_error_marker():
+    result = tools.run_tool("no_such_tool", {})
+    assert result.startswith("[TOOL_ERROR]")
+    assert "Traceback" not in result
 
 
 def test_run_tool_wraps_exception_as_text():
@@ -105,3 +98,16 @@ def test_every_description_is_long_enough():
     for key, item in tools.TOOLS.items():
         desc = item["spec"]["function"]["description"]
         assert len(desc) >= 10, f"{key} 的描述太短，模型可能不会调用它"
+
+def test_search_kb_returns_content():
+    result = tools.search_kb("年假")
+    assert "工具执行失败" not in result
+    assert "年假" in result
+
+def test_run_tool_zero_division_returns_error_marker():
+    result = tools.run_tool("calculate", {"expression": "100/0"})
+    assert result.startswith("[TOOL_ERROR]")
+    assert "除以零" in result              # 模型要能拿到可解释的原因
+    assert "ZeroDivisionError" not in result   # 但不该看到异常类名
+    assert "Traceback" not in result
+    assert "ZeroDivisionError" not in result
