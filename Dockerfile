@@ -6,6 +6,15 @@ FROM python:3.11-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
+# onnxruntime 需要 libgomp；slim 镜像不带
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# 把模型缓存固定到 /app 下，后面统一授权给非 root 用户
+ENV HF_HOME=/app/.cache/huggingface \
+    FASTEMBED_CACHE_PATH=/app/.cache/fastembed
+
 WORKDIR /app
 
 # 先只拷依赖清单并安装：利用镜像层缓存，
@@ -14,11 +23,16 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+COPY data/docs ./data/docs
 
-# 容器内不用 root 跑业务进程
+# 构建期就把语料向量化：镜像自带索引，运行时不需要网络，也不需要下载模型
+RUN python -c "from app.rag import build_index; build_index()"
+
+# 容器内不用 root 跑业务进程；日志目录预建好，避免运行期权限问题
 RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /app/logs \
     && chown -R appuser:appuser /app
+
 USER appuser
 
 EXPOSE 8000
