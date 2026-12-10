@@ -15,6 +15,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.agent import run_agent
+from app.agent_graph import run_agent_graph
 from app.main import _build_messages
 from app.prompts import PROMPT_VERSION, get_variant
 from app.schemas import ChatRequest
@@ -94,12 +95,12 @@ def check(case: dict, result: dict) -> tuple[bool, str]:
 
     return True, "ok"
 
-def run_round(cases: list[dict]) -> list[dict]:
+def run_round(cases: list[dict], runner) -> list[dict]:
     rows = []
     for case in cases:
         started = time.perf_counter()
         request = ChatRequest(message=case["input"], history=case.get("history", []))
-        result = run_agent([m.model_dump() for m in _build_messages(request)])
+        result = runner([m.model_dump() for m in _build_messages(request)])
         wall_ms = int((time.perf_counter() - started) * 1000)
 
         manual = case.get("judge") == "manual"
@@ -150,6 +151,7 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=0)
     parser.add_argument("--case", default="")
     parser.add_argument("--repeat", type=int, default=1, help="整轮重复次数，用于估计波动")
+    parser.add_argument("--agent", choices=["legacy", "graph"], default="legacy")
     args = parser.parse_args()
 
     cases = load_cases()
@@ -160,12 +162,13 @@ def main() -> None:
     if not cases:
         print("没有匹配的用例，检查 --case / --limit 参数")
         return
-    assert_treatment(cases)    
+    assert_treatment(cases)
+    runner = run_agent_graph if args.agent == "graph" else run_agent
     rounds: list[list[dict]] = []
     for rep in range(1, args.repeat + 1):
         if args.repeat > 1:
             print(f"\n===== 第 {rep}/{args.repeat} 轮 =====")
-        rounds.append(run_round(cases))
+        rounds.append(run_round(cases, runner))
 
     rows = rounds[-1]  # 报告用最后一轮
 
@@ -202,6 +205,7 @@ def main() -> None:
         "",
         f"- 变体：`{get_variant()}`（prompt {PROMPT_VERSION}）",
         f"- 温度：`{get_settings().temperature}`　模型：`{get_settings().model_name}`",
+        f"- 实现：`{args.agent}`",
         f"- 用例：{len(rows)} 条　重复：{args.repeat} 轮",
         "",
         "| # | 用例 | 工具 | 步数 | 成本 | 延迟 | 结果 |",
