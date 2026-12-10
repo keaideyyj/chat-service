@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from .agent import run_agent
+from .agent_graph import run_agent_graph
 from .config import Settings, get_settings
 from .errors import AppError, new_ref, redact
 from .llm import chat, chat_round, stream_chat
@@ -192,7 +192,7 @@ def post_chat_tools(req: ChatRequest) -> ChatToolsResponse:
 @app.post("/agent", response_model=AgentResponse)
 def post_agent(req: ChatRequest) -> AgentResponse:
     messages = [m.model_dump() for m in _build_messages(req)]
-    result = run_agent(messages)
+    result = run_agent_graph(messages)
 
     return AgentResponse(
         content=result["content"],
